@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>High-Roller Retro Blackjack</title>
+    <style>
+        /* Retro Base Styling */
+        body { 
+            font-family: 'Courier New', Courier, monospace; 
+            background-color: #0e3d20;
+            background-image: 
+                linear-gradient(45deg, #124d29 25%, transparent 25%), 
+                linear-gradient(-45deg, #124d29 25%, transparent 25%),
+                linear-gradient(45deg, transparent 75%, #124d29 75%),
+                linear-gradient(-45deg, transparent 75%, #124d29 75%);
+            background-size: 8px 8px; /* Bigger texture for bigger cards */
+            color: #fff; 
+            margin: 0; padding-top: 20px;
+            image-rendering: pixelated;
+        }
+
+        /* The main layout splits left/right */
+        #game-container { 
+            display: flex; 
+            max-width: 1200px; 
+            margin: 0 auto; 
+            gap: 20px; 
+            align-items: center; 
+        }
+
+        /* 1. The Right-Side Info Panel */
+        #side-panel {
+            width: 250px; flex-shrink: 0;
+            border: 4px solid #fff; padding: 20px;
+            background: #000; box-shadow: 10px 10px 0 #fff;
+            text-align: right; font-weight: bold;
+        }
+        #side-panel div { margin-bottom: 15px; }
+        .stat-value { font-size: 1.8rem; color: #f1c40f; text-shadow: 2px 2px #000; }
+        #total-worth { color: #f1c40f; font-size: 2.2rem; }
+
+        /* 2. The Main Play Area (cards on the right, further) */
+        #play-area { 
+            flex-grow: 1; display: flex; 
+            flex-direction: column; 
+            align-items: flex-end; 
+            padding-right: 50px; /* Moves cards further right */
+        }
+
+        /* Massive Cards (Approx double previous size) */
+        .hand { display: flex; gap: 20px; min-height: 280px; margin: 20px 0; }
+        .card {
+            width: 170px; height: 240px; 
+            background: #fff; border: 6px solid #000;
+            color: #000; position: relative;
+            display: flex; flex-direction: column;
+            box-shadow: 10px 10px #000; overflow: hidden; /* Important for full-face art */
+        }
+        .corner { position: absolute; font-size: 1.8rem; line-height: 1; padding: 8px; font-weight: bold; }
+        .top-left { top: 0; left: 0; text-align: left; }
+        .bottom-right { bottom: 0; right: 0; transform: rotate(180deg); }
+
+        /* Handling detailed images (The Royalt Art) */
+        .card-image-face { 
+            position: absolute; top: 0; left: 0; 
+            width: 100%; height: 100%; 
+            object-fit: cover; /* Zooms/crops image to fit the card well */
+            z-index: 1; /* Puts art behind the corner text */
+        }
+
+        .red { color: #d40000; }
+        .card-back { background: #333; border-color: #eee; }
+
+        /* Info Display and Buttons */
+        #message { font-size: 1.4rem; text-transform: uppercase; margin-bottom: 15px; }
+        button { 
+            background: #fff; border: 6px solid #000; padding: 15px 25px;
+            font-family: inherit; font-size: 1.1rem; font-weight: bold; cursor: pointer;
+            box-shadow: 8px 8px #000; margin: 5px; text-transform: uppercase;
+        }
+        button:active { box-shadow: 0px 0px #000; transform: translate(8px, 8px); }
+        button:disabled { background: #bbb; color: #777; box-shadow: 4px 4px #000; transform: translate(4px, 4px); }
+        #reset-btn { background: #ff4444; color: white; display: none; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div id="side-panel">
+        <div>TOTAL WORTH:</div>
+        <div id="total-worth">$100</div>
+        
+        <div><br>CURRENT HANDS</div>
+        <div>Player Hand: <span id="player-total-value" class="stat-value">--</span></div>
+        <div>Dealer Hand: <span id="dealer-total-value" class="stat-value">--</span></div>
+    </div>
+
+    <div id="play-area">
+        <div id="message">DEALER STANDS ON 17</div>
+        <div id="dealer-cards" class="hand"></div>
+        <div id="player-cards" class="hand"></div>
+
+        <div id="controls">
+            <button id="deal-btn">DEAL $10</button>
+            <button id="hit-btn" disabled>HIT</button>
+            <button id="stand-btn" disabled>STAND</button>
+            <button id="reset-btn">INSERT COIN (RESET)</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    let deck = [];
+    let playerHand = [];
+    let dealerHand = [];
+    let balance = parseInt(localStorage.getItem('bj_mega_bal')) || 100;
+
+    const suits = ['♠', '♥', '♦', '♣'];
+    const ranks = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
+
+    function updateUI() {
+        document.getElementById('total-worth').innerText = '$'+balance;
+        localStorage.setItem('bj_mega_bal', balance);
+        const resetBtn = document.getElementById('reset-btn');
+        const dealBtn = document.getElementById('deal-btn');
+
+        if (balance < 10) {
+            dealBtn.style.display = 'none';
+            resetBtn.style.display = 'inline-block';
+        } else {
+            resetBtn.style.display = 'none';
+            dealBtn.style.display = 'inline-block';
+        }
+
+        // Update Hand Totals in side panel
+        if(playerHand.length > 0) {
+            document.getElementById('player-total-value').innerText = getHandTotal(playerHand);
+        } else {
+            document.getElementById('player-total-value').innerText = '--';
+            document.getElementById('dealer-total-value').innerText = '--';
+        }
+    }
+
+    function createDeck() {
+        let newDeck = [];
+        for (let suit of suits) {
+            for (let rank of ranks) {
+                let val = parseInt(rank);
+                if (['J', 'Q', 'K'].includes(rank)) val = 10;
+                if (rank === 'A') val = 11;
+                newDeck.push({ rank, suit, val });
+            }
+        }
+        return newDeck.sort(() => Math.random() - 0.5);
+    }
+
+    function getHandTotal(hand) {
+        let total = hand.reduce((sum, card) => sum + card.val, 0);
+        let aces = hand.filter(c => c.rank === 'A').length;
+        while (total > 21 && aces > 0) { total -= 10; aces--; }
+        return total;
+    }
+
+    // Function to check if a specific image exists (requires file saved in same folder)
+    // To implement the detailed Jack of Spades art, save your image as jack_spades.png
+    function getRoyalArtUrl(rank, suit) {
+        if(rank === 'J' && suit === '♠') {
+            return 'jack_spades.png'; // This file MUST exist on your computer
+        }
+        return '';
+    }
+
+    function renderHand(hand, elementId, hideFirst = false, revealDealerHandValue = false) {
+        const el = document.getElementById(elementId);
+        el.innerHTML = '';
+        hand.forEach((card, i) => {
+            const div = document.createElement('div');
+            const isRed = card.suit === '♥' || card.suit === '♦';
+            div.className = 'card' + (isRed ? ' red' : '');
+
+            if (hideFirst && i === 0) {
+                div.className += ' card-back';
+                // div.innerHTML = '<div style="font-size: 8rem; position: absolute; top: 10px; left: 10px;">?</div>';
+            } else {
+                // Check if specific art exists (like the Jack of Spades image)
+                const imageUrl = getRoyalArtUrl(card.rank, card.suit);
+                if(imageUrl) {
+                    const img = document.createElement('img');
+                    img.src = imageUrl;
+                    img.className = 'card-image-face';
+                    div.appendChild(img);
+                }
+
+                div.innerHTML += `
+                    <div class="corner top-left">${card.rank}<br>${card.suit}</div>
+                    <div class="corner bottom-right">${card.rank}<br>${card.suit}</div>
+                `;
+            }
+            el.appendChild(div);
+        });
+
+        // Update dealer hand total value if needed
+        if (elementId === 'dealer-cards' && revealDealerHandValue) {
+            document.getElementById('dealer-total-value').innerText = getHandTotal(hand);
+        } else if (elementId === 'dealer-cards') {
+            document.getElementById('dealer-total-value').innerText = hand[1].val; // Show visible card only
+        }
+    }
+
+    document.getElementById('deal-btn').onclick = () => {
+        balance -= 10;
+        deck = createDeck();
+        playerHand = [deck.pop(), deck.pop()];
+        dealerHand = [deck.pop(), deck.pop()];
+        document.getElementById('message').innerText = "HIT OR STAND?";
+        document.getElementById('deal-btn').disabled = true;
+        document.getElementById('hit-btn').disabled = false;
+        document.getElementById('stand-btn').disabled = false;
+        renderHand(playerHand, 'player-cards');
+        renderHand(dealerHand, 'dealer-cards', true); // hideFirst = true
+        updateUI();
+    };
+
+    document.getElementById('hit-btn').onclick = () => {
+        playerHand.push(deck.pop());
+        renderHand(playerHand, 'player-cards');
+        if (getHandTotal(playerHand) > 21) endGame("PLAYER BUST!");
+        updateUI();
+    };
+
+    document.getElementById('stand-btn').onclick = () => {
+        // reveal dealer hand value on side panel
+        while (getHandTotal(dealerHand) < 17) { dealerHand.push(deck.pop()); }
+        const pTotal = getHandTotal(playerHand);
+        const dTotal = getHandTotal(dealerHand);
+        renderHand(dealerHand, 'dealer-cards', false, true); // revealDealerTotalValue=true
+
+        if (dTotal > 21) { balance += 20; endGame("DEALER BUST!"); }
+        else if (pTotal > dTotal) { balance += 20; endGame("YOU WIN!"); }
+        else if (pTotal < dTotal) { endGame("DEALER WINS!"); }
+        else { balance += 10; endGame("PUSH!"); }
+    };
+
+    function endGame(msg) {
+        document.getElementById('message').innerText = msg;
+        document.getElementById('deal-btn').disabled = false;
+        document.getElementById('hit-btn').disabled = true;
+        document.getElementById('stand-btn').disabled = true;
+        updateUI();
+    }
+
+    document.getElementById('reset-btn').onclick = () => {
+        balance = 100;
+        playerHand = [];
+        dealerHand = [];
+        updateUI();
+        document.getElementById('message').innerText = "RESTARTED!";
+    };
+
+    updateUI();
+</script>
+</body>
+</html>
